@@ -102,3 +102,34 @@ https://blog.csdn.net/weixin_44098139/article/details/88972180
 > bit位级别操作：GETRANGE, SETRANGE, GETBIT and SETBIT
 
 > byte字节级别操作：GETRANGE and SETRANGE
+
+## 32. 如果Redis主备切换会发生什么问题？
+### 异步复制导致的数据丢失
+因为master--》slaver的复制是异步的，所以可能有部分数据还没有复制到slave，master就宕机了，此时master中的数据和slaver中的数据不同步，即数据丢失；
+
+### 脑裂导致数据丢失
+当某个master所在的机器突然脱离正常的网络，不能与其他slave机器链接，但实际上master还运行者，这时候哨兵会认为master宕机了，然后开启选举，将其他的slave推举为新的master。这时候集群中就会出现两个master，这种现象就是脑裂。
+
+此时，虽然某个slave被推举为新的master，但客户端还没来得及切换到新的master，client还能向旧的master中传输数据，因此当旧的master恢复的时候，会作为slave节点挂到新的master上，自己的数据会被清空，重新从新的master复制数据；
+
+### 解决异步复制和脑裂导致的数据丢失问题
+#### redis层面：通过配置控制同步事件
+修改redis.conf配置如下：
+> min-slaves-to-write:1
+
+> min--slaves-max-lag: 10
+
+> 要求至少有一个slave ，数据复制和同步的延迟不能超过10秒；**如果所有的slave延迟值都超过10秒钟，maste将拒绝执行写命令**
+
+* 减少异步复制的数据丢失
+有了min--slaves-max-lag:10这个配置，就可以确保说，一旦slave复制和ack延时太长，就认为可能master宕机损失的数据太多了，那么就拒绝写请求，这样就可以把master宕机时由于部分数据未同步到slave导致的数据降低在可控范围
+* 减少脑裂的数据丢失
+如果一个master出现了脑裂，跟其他slave丢了连接，那么上面那个配置确保，如果不能继续给指定数据的slave发送数据，而且slave超过10s没有给自己ack消息，那么就直接拒绝 客户端的写请求。这样脑裂后旧master就不会接收client的新数据，也就是避免了数据丢失。因此在脑裂场景下，最多丢失10秒的数据。
+
+#### 生产者层面：做降级限流
+* 降级：先将消息写到本地的磁盘中或者放到临时消息队列中，每个10分钟去本地磁盘或者队列里取，来尝试重新发给master；
+* 限流：在网关减慢请求涌入的速度；
+
+参考文献：
+
+<https://www.cnblogs.com/whynotbi/p/13607954.html> 
