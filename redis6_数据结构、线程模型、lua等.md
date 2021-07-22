@@ -60,3 +60,75 @@ IO多路复用是经典的Reactor设计模式，核心是可以同时处理多�
 https://www.cnblogs.com/lm970585581/p/13220299.html
 
 https://www.cnblogs.com/gxyandwmm/p/13056487.html
+
+
+## 38. Redis结合lua有什么作用？Eval和evalsha的区别？
+Lua是一种功能强大，高效，轻量级，可嵌入的脚本语言。其设计目的是为了嵌入应用程序中，从而为应用程序提供灵活的扩展和定制功能。Lua由标准C编写而成，几乎在所有操作系统和平台上都可以编译，运行。Lua并没有提供强大的库，这是由它的定位决定的。所以Lua不适合作为开发独立应用程序的语言。redis中Lua 脚本功能是 Reids 2.6 版本的最大亮点， **通过内嵌对 Lua 环境的支持， Redis 解决了长久以来不能高效地处理 CAS （check-and-set）命令的缺点， 并且可以通过组合使用多个命令**， 轻松实现以前很难实现或者不能高效实现的模式。  
+
+>redis中lua脚本应用：使用lua脚本实现分布式锁的释放。如：
+String script = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+
+### redis中引入lua的优势：
+1. **减少网络开销**：可以将多个请求通过脚本的形式一次发送，减少网络时延和请求次数。
+1. **原子性的操作**：Redis会将整个脚本作为一个整体执行，中间不会被其他命令插入。因此在编写脚本的过程中无需担心会出现竞态条件，无需使用事务。
+1. **代码复用**：客户端发送的脚步会永久存在redis中，这样，其他客户端可以复用这一脚本来完成相同的逻辑。
+1. 速度快：与其它语言的性能比较, 还有一个 JIT编译器可以显著地提高多数任务的性能; 对于那些仍然对性能不满意的人, 可以把关键部分使用C实现, 然后与其集成, 这样还可以享受其它方面的好处。
+1. 可以移植：只要是有ANSI C 编译器的平台都可以编译，你可以看到它可以在几乎所有的平台上运行:从 Windows 到Linux，同样Mac平台也没问题, 再到移动平台、游戏主机，甚至浏览器也可以完美使用 (翻译成JavaScript).
+1. 源码小巧：20000行C代码，可以编译进182K的可执行文件，加载快，运行快。
+
+### redis和lua整合详解：
+#### 1、调用Lua脚本的语法：
+
+   `$ redis-cli --eval path/to/redis.lua KEYS[1] KEYS[2] , ARGV[1] ARGV[2] ...`
+
+    --eval，告诉redis-cli读取并运行后面的lua脚本
+    path/to/redis.lua，是lua脚本的位置
+    KEYS[1] KEYS[2]，是要操作的键，可以指定多个，在lua脚本中通过KEYS[1], KEYS[2]获取
+    ARGV[1] ARGV[2]，参数，在lua脚本中通过ARGV[1], ARGV[2]获取。
+    注意： KEYS和ARGV中间的 ',' 两边的空格，不能省略。
+
+#### 2、在脚本中调用redis命令
+
+   在脚本中可以使用redis.call函数调用Redis命令
+
+   `redis.call('set', 'foo', 'bar')`
+
+   `local value=redis.call('get', 'foo') --value的值为bar`
+
+   redis.call函数的返回值就是Redis命令的执行结果。**redis还提供了redis.pcall函数，功能与redis.call相同，唯一的区别是当命令执行出错时，redis.pcall会记录错误并继续执行，而redis.call会直接返回错误，不会继续执行**。在脚本中可以使用return语句将值返回给客户端，如果没有执行return语句则默认返回nil
+
+#### 3、脚本相关命令
+
+   EVAL语法： eval script numkeys key [key ...] arg [arg ...]
+
+>    通过key和arg这两类参数向脚本传递数据，它们的值在脚本中分别使用KEYS和ARGV两个表类型的全局变量访问。
+
+>    script： 是lua脚本
+
+>    numkeys：表示有几个key，分别是KEYS[1],KEYS[2]...，如果有值，从第numkeys+1个开始就是参数值，ARGV[1],ARGV[2]...
+
+   注意： EVAL命令依据参数numkeys来将其后面的所有参数分别存入脚本中KEYS和ARGV两个table类型的全局变量。当脚本不需要任何参数时，也不能省略这个参数(设为0)
+
+`ep:`
+`192.168.127.128:6379>eval "return redis.call('set',KEYS[1],ARGV[1])" 1 name liulei`
+
+`OK`
+
+#### 4、 EVALSHA命令
+在脚本比较长的情况下，如果每次调用脚本都需要将整个脚本传给Redis会占用较多的带宽。为了解决这个问题，Redis提供了**EVALSHA命令，允许开发者通过脚本内容的SHA1摘要来执行脚本，该命令的用法和EVAL一样，只不过是将脚本内容替换成脚本内容的SHA1摘要**。  
+Redis在执行EVAL命令时会计算脚本的SHA1摘要并记录在脚本缓存中，**执行EVALSHA命令时Redis会根据提供的摘要从脚本缓存中查找对应的脚本内容**，如果找到了则执行脚本，否则会返回错误："NOSCRIPT No matching script. Please use EVAL."
+
+在程序中使用EVALSHA命令的一般流程如下。  
+1）、先计算脚本的SHA1摘要，并使用EVALSHA命令执行脚本。  
+2）、获得返回值，如果返回“NOSCRIPT”错误则使用EVAL命令重新执行脚本。  
+虽然这一流程略显麻烦，但值得庆幸的是很多编程语言的Redis客户端都会代替开发者完成这一流程。**执行EVAL命令时，先尝试执行EVALSHA命令，如果失败了才会执行EVAL命令**。
+
+SCRIPTLOAD "lua-script"  将脚本加入缓存，但不执行， 返回：脚本的SHA1摘要  
+SCRIPT EXISTS lua-script-sha1   判断脚本是否已被缓存
+
+#### 5、 SCRIPT FLUSH（该命令不区分大小写）
+清空脚本缓存，redis将脚本的SHA1摘要加入到脚本缓存后会永久保留，不会删除，但可以手动使用**SCRIPT FLUSH命令清除脚本缓存**。
+#### 6、SCRIPT KILL（该命令不区分大小写）
+强制终止当前脚本的执行。 但是，如果当前执行的脚步对redis的数据进行了写操作，则SCRIPT KILL命令不会终止脚本的运行，以防止脚本只执行了一部分。脚本中的所有命令，要么都执行，要么都不执行。
+#### 7、lua-time-limit 5000（redis.conf配置文件中）
+为了防止某个脚本执行时间过长导致Redis无法提供服务（比如陷入死循环），**Redis提供了lua-time-limit参数限制脚本的最长运行时间，默认为5秒钟。当脚本运行时间超过这一限制后，Redis将开始接受其他命令但不会执行**（以确保脚本的原子性，因为此时脚本并没有被终止），而是会返回“BUSY”错误。
