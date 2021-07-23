@@ -139,6 +139,7 @@ https://blog.csdn.net/weixin_44098139/article/details/88972180
 1. 连接数过多，通过redis-cli info | grep connected_clients查看
 1. 慢查询，因为**redis是单线程，如果有慢查询的话，会阻塞住之后的操作**，通过redis日志查看或redis命令 slowlog get 50
 1. value值过大？比如value几十兆，当然这种情况比较少，其实也可以看做是慢查询的一种
+1. **热key问题**，某一个被频繁访问的list只在一个节点上，导致8个节点的redis集群中该节点cpu比较高
 1. aof重写/rdb fork发生？瞬间会堵一下Redis服务器
 
 ### 对应解决方案：
@@ -162,11 +163,14 @@ echo -n "Max open files  3000:3000" >  /proc/PID/limits
 * 3、限制key的长度和value的大小
 * 4、非必要的话可关闭持久化，或者主/从业务库关闭rdb和aof持久化，新增一台从库（不参与业务）单独做rdb持久化
 * 5、复制积压缓冲区是Redis 在 2.8 版本后提供的一个可重用的固定大小缓冲区，用于实现部分复制功能。根据 **repl-backlog-size** 参数控制，默认 1MB。可以设置较大的缓冲区空间，比如说 100MB，可以**有效避免全量复制**。
+* 6、热key问题的话，将key打算，搞100个RMap对象，使其分布到所有的redis实例，避免所有的请求都打到一个redis节点上
 
 ### 遇到的问题：
-缓存占用内存过大：修改代码，清理大key（清理程序dump没有生效）
+* 缓存占用内存过大：修改代码，清理大key（清理程序dump没有生效）
 
-使用缓存做分布式锁的时候，获取锁的时候报redis.clients.jedis.exceptions.JedisConnectionException: Unexpected end of stream.查看原因是输出缓冲区设置太小，导致redis关闭改链接，应该关闭缓冲区限制，修改后的redis config中的 client-output-buffer-limit 配置为：
+* 热key问题，某一个被频繁访问的list只在一个节点上，导致8个节点的redis集群中该节点cpu比较高
+
+* 使用缓存做分布式锁的时候，获取锁的时候报redis.clients.jedis.exceptions.JedisConnectionException: Unexpected end of stream.查看原因是输出缓冲区设置太小，导致redis关闭改链接，应该关闭缓冲区限制，修改后的redis config中的 client-output-buffer-limit 配置为：
 > client-output-buffer-limit normal 0 0 0
 
 > client-output-buffer-limit slave 0 0 0
