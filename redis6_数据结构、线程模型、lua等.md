@@ -167,3 +167,26 @@ sds 对于动态扩容也是string 无法比拟的，如sds的结构让sds可以
 参考文件：
 
 https://blog.csdn.net/qq193423571/article/details/81637075
+
+## 40. RESP有了解么？
+Redis 的客户端和服务端之间采取了一种独立名为 **RESP(REdis Serialization Protocol) 的协议，底层采用的是TCP的连接方式**，通过tcp进行数据传输，然后根据解析规则解析相应信息。有如下特性：
+* **容易实现，解析快，人类可读，可以序列化不同的数据类型**
+* **是二进制安全的**
+* 使用TCP
+* 基于请求-响应的模式
+需注意的是：**RESP是redis客户端和服务端通信的协议，节点交互不使用这个协议**。
+
+RESP有五种最小的单元类型，单元结束时统一加上回车换行符号\r\n。  
+1. 单行字符串 以 + 符号开头。 ep：+hello world\r\n  
+1. 多行字符串（Bulk Strings） 以 $ 符号开头，后跟字符串长度。 ep：$11\r\nhello world\r\n  
+1. 整数值 以 : 符号开头，后跟整数的字符串形式。ep： :1024\r\n  
+1. 错误消息 以 - 符号开头。 ep：-WRONGTYPE Operation against a key holding the wrong kind of value\r\n  
+1. 数组 以 * 号开头，后跟数组的长度。 ep：*3\r\n:1\r\n:2\r\n:3\r\n  
+
+### 客户端->服务端
+**客户端向服务器发送的指令只有一种格式，多行字符串数组**。
+比如一个简单的 set 指令set author codehole会被序列化成下面的字符串。  
+*3\r\n$3\r\nset\r\n$6\r\nauthor\r\n$8\r\ncodehole\r\n  
+
+### 服务器 -> 客户端
+服务器向客户端回复的响应支持多种数据结构，即以上 5 中基本类型的组合。
